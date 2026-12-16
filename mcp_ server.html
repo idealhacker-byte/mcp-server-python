@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MCP Server — Live Preview & Inspector</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+                    },
+                    colors: {
+                        surface: '#F8FAFC',
+                        card: '#FFFFFF',
+                        ink: '#0F172A',
+                        slateMuted: '#475569',
+                        borderSubtle: '#E2E8F0',
+                        brandBlue: '#2563EB',
+                        brandGreen: '#10B981',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom subtle scrollbars for developer aesthetic */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #CBD5E1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94A3B8;
+        }
+
+        /* JSON Syntax Highlighting (Light Theme - GitHub/Linear inspired) */
+        .json-key { color: #0550AE; font-weight: 500; }
+        .json-string { color: #0A3069; }
+        .json-number { color: #0550AE; }
+        .json-boolean { color: #CF222E; font-weight: 500; }
+        .json-null { color: #6E7781; font-style: italic; }
+
+        /* Smooth entry animation for log items */
+        @keyframes slideInFade {
+            from {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        .animate-log-entry {
+            animation: slideInFade 0.22s ease-out forwards;
+        }
+
+        /* Pulsing emerald dot */
+        @keyframes pulseRing {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
+            70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+        .pulse-dot {
+            animation: pulseRing 2s infinite;
+        }
+    </style>
+</head>
+<body class="bg-surface text-ink font-sans antialiased min-h-screen flex flex-col selection:bg-blue-100 selection:text-blue-900">
+
+    <!-- Toast Notification Container (No alert() used) -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Top Header Bar -->
+    <header class="bg-card border-b border-borderSubtle sticky top-0 z-30">
+        <div class="max-w-[1600px] mx-auto px-4 sm:px-6 h-auto sm:h-16 py-3 sm:py-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <!-- Brand & Server Status -->
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-lg bg-brandBlue text-white flex items-center justify-center shadow-sm">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                    </div>
+                    <h1 class="text-base sm:text-lg font-semibold tracking-tight text-ink">
+                        MCP Server <span class="text-slateMuted font-normal">— Live Preview & Protocol Inspector</span>
+                    </h1>
+                </div>
+
+                <!-- Server Badge -->
+                <div class="flex items-center gap-2 px-2.5 py-1 rounded-full bg-slate-50 border border-borderSubtle text-xs font-medium text-slateMuted">
+                    <span class="font-mono text-ink font-semibold">Govind-mcp-Server</span>
+                    <span class="text-slate-300">|</span>
+                    <span class="flex items-center gap-1.5 text-emerald-700">
+                        <span class="w-2 h-2 rounded-full bg-brandGreen pulse-dot"></span>
+                        Connected (JSON-RPC 2.0)
+                    </span>
+                </div>
+            </div>
+
+            <!-- Top Navigation Tabs -->
+            <nav class="flex items-center bg-slate-100 p-1 rounded-lg border border-borderSubtle w-full sm:w-auto">
+                <button id="tab-inspector" onclick="switchTab('inspector')"
+                    class="flex-1 sm:flex-none px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-all bg-white text-ink shadow-sm">
+                    Live Inspector
+                </button>
+                <button id="tab-python" onclick="switchTab('python')"
+                    class="flex-1 sm:flex-none px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-all text-slateMuted hover:text-ink">
+                    Python Code (server.py)
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5">
+
+        <!-- ========================================================= -->
+        <!-- TAB 1: LIVE INSPECTOR (3-Column Responsive Workspace)     -->
+        <!-- ========================================================= -->
+        <div id="view-inspector" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+            <!-- LEFT SIDEBAR: Capabilities (Tools & Resources) -->
+            <aside class="lg:col-span-3 bg-card border border-borderSubtle rounded-xl shadow-xs overflow-hidden flex flex-col">
+                <div class="p-4 border-b border-borderSubtle bg-slate-50/60">
+                    <button onclick="runHandshake()"
+                        class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg bg-white hover:bg-slate-50 text-ink border border-borderSubtle shadow-xs text-xs font-semibold transition-all active:scale-[0.99]">
+                        <svg class="w-4 h-4 text-brandBlue" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        Initialize Handshake
+                    </button>
+                </div>
+
+                <div class="p-4 space-y-5">
+                    <!-- Tools Section -->
+                    <div>
+                        <div class="flex items-center justify-between mb-2.5 px-1">
+                            <h2 class="text-xs font-semibold uppercase tracking-wider text-slateMuted">Tools (4)</h2>
+                            <span class="text-[11px] font-mono text-slate-400">tools/call</span>
+                        </div>
+                        <div id="tools-list" class="space-y-2">
+                            <!-- Populated via JS -->
+                        </div>
+                    </div>
+
+                    <!-- Resources Section -->
+                    <div class="pt-3 border-t border-borderSubtle">
+                        <div class="flex items-center justify-between mb-2.5 px-1">
+                            <h2 class="text-xs font-semibold uppercase tracking-wider text-slateMuted">Resources (2)</h2>
+                            <span class="text-[11px] font-mono text-slate-400">resources/read</span>
+                        </div>
+                        <div id="resources-list" class="space-y-2">
+                            <!-- Populated via JS -->
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- CENTER PANEL: Tool Runner & AI Client Simulator -->
+            <section class="lg:col-span-5 flex flex-col gap-5">
+
+                <!-- Quick AI Client Simulator Bar -->
+                <div class="bg-card border border-borderSubtle rounded-xl p-4 shadow-xs">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2 h-2 rounded-full bg-brandBlue"></span>
+                            <h2 class="text-xs font-semibold uppercase tracking-wider text-slateMuted">AI Client Simulator</h2>
+                        </div>
+                        <span class="text-[11px] text-slateMuted">One-click autonomous MCP flow</span>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2">
+                        <button onclick="simulateAIClient('cgpa')"
+                            class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-xs font-medium transition-colors flex items-center gap-1.5">
+                            <span>🎓</span> Calculate AKTU CGPA for 8.1, 7.97
+                        </button>
+                        <button onclick="simulateAIClient('weather')"
+                            class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-xs font-medium transition-colors flex items-center gap-1.5">
+                            <span>🌤️</span> Check Noida Weather
+                        </button>
+                        <button onclick="simulateAIClient('text')"
+                            class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-xs font-medium transition-colors flex items-center gap-1.5">
+                            <span>📝</span> Analyze Sample Text
+                        </button>
+                        <button onclick="simulateAIClient('status')"
+                            class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 text-xs font-medium transition-colors flex items-center gap-1.5">
+                            <span>⚡</span> Read Server Status
+                        </button>
+                    </div>
+
+                    <!-- AI Flow Status Banner (Hidden until triggered) -->
+                    <div id="ai-flow-banner" class="hidden mt-3.5 p-3.5 rounded-lg bg-slate-50 border border-borderSubtle text-xs space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="font-semibold text-ink flex items-center gap-1.5">
+                                <svg class="w-3.5 h-3.5 text-brandBlue" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                                </svg>
+                                AI Client Execution Trace
+                            </span>
+                            <button onclick="document.getElementById('ai-flow-banner').classList.add('hidden')" class="text-slate-400 hover:text-ink">✕</button>
+                        </div>
+                        <div id="ai-flow-steps" class="space-y-1.5 font-mono text-[11px] text-slateMuted"></div>
+                        <div id="ai-final-answer" class="hidden pt-2 border-t border-borderSubtle text-ink font-sans text-xs leading-relaxed"></div>
+                    </div>
+                </div>
+
+                <!-- Selected Tool / Resource Workspace -->
+                <div class="bg-card border border-borderSubtle rounded-xl shadow-xs overflow-hidden">
+                    <!-- Workspace Header -->
+                    <div class="p-4 sm:p-5 border-b border-borderSubtle bg-slate-50/50">
+                        <div class="flex items-start justify-between gap-3">
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <span id="active-type-badge" class="px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-blue-100 text-blue-700">TOOL</span>
+                                    <h3 id="active-title" class="text-base font-mono font-semibold text-ink">get_weather</h3>
+                                </div>
+                                <p id="active-description" class="text-xs sm:text-sm text-slateMuted mt-1.5">
+                                    Fetch realistic current weather conditions for Indian cities or any custom city.
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- Collapsible JSON Input Schema -->
+                        <div id="schema-container" class="mt-3.5">
+                            <button onclick="toggleSchema()" class="flex items-center gap-1.5 text-xs font-medium text-slateMuted hover:text-ink transition-colors">
+                                <svg id="schema-chevron" class="w-3.5 h-3.5 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                                </svg>
+                                View JSON Input Schema
+                            </button>
+                            <pre id="schema-preview" class="hidden mt-2 p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-[11px] overflow-x-auto leading-relaxed"></pre>
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Form Area -->
+                    <div class="p-4 sm:p-5 space-y-4">
+                        <form id="runner-form" onsubmit="handleExecute(event)" class="space-y-4">
+                            <div id="dynamic-inputs" class="space-y-3.5">
+                                <!-- Inputs injected by JS -->
+                            </div>
+
+                            <div class="pt-1 flex items-center gap-3">
+                                <button id="execute-btn" type="submit"
+                                    class="px-4 py-2.5 rounded-lg bg-brandBlue hover:bg-blue-700 text-white text-xs sm:text-sm font-medium shadow-xs transition-all active:scale-[0.99] flex items-center gap-2">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span id="execute-btn-text">Execute tools/call</span>
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Formatted Output Card -->
+                    <div id="output-section" class="border-t border-borderSubtle bg-slate-50/70 p-4 sm:p-5 hidden">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <span class="text-xs font-semibold uppercase tracking-wider text-slateMuted flex items-center gap-1.5">
+                                <span class="w-2 h-2 rounded-full bg-brandGreen"></span>
+                                Server Response Output
+                            </span>
+                            <span id="output-latency" class="text-[11px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">12 ms</span>
+                        </div>
+                        <div id="output-content" class="bg-white border border-borderSubtle rounded-lg p-3.5 text-sm text-ink">
+                            <!-- Formatted output injected here -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- RIGHT PANEL: Live JSON-RPC 2.0 Inspector -->
+            <section class="lg:col-span-4 bg-card border border-borderSubtle rounded-xl shadow-xs flex flex-col h-[600px] lg:h-[calc(100vh-116px)] lg:sticky lg:top-20">
+                <!-- Inspector Header -->
+                <div class="p-3.5 border-b border-borderSubtle bg-slate-50/60 flex items-center justify-between gap-2 shrink-0">
+                    <div>
+                        <h2 class="text-xs font-semibold uppercase tracking-wider text-ink">Live JSON-RPC 2.0 Inspector</h2>
+                        <p class="text-[11px] text-slateMuted mt-0.5"><span id="log-count">0</span> protocol messages captured</p>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button onclick="copyLastJson()"
+                            class="px-2.5 py-1.5 rounded-md bg-white hover:bg-slate-50 border border-borderSubtle text-[11px] font-medium text-slateMuted hover:text-ink transition-colors">
+                            Copy Last JSON
+                        </button>
+                        <button onclick="clearLogs()"
+                            class="px-2.5 py-1.5 rounded-md bg-white hover:bg-red-50 border border-borderSubtle text-[11px] font-medium text-slateMuted hover:text-red-600 transition-colors">
+                            Clear Logs
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Log Stream Container -->
+                <div id="rpc-log-stream" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-50/40">
+                    <!-- Logs injected via JS -->
+                </div>
+            </section>
+
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- TAB 2: PYTHON CODE (server.py)                            -->
+        <!-- ========================================================= -->
+        <div id="view-python" class="hidden max-w-5xl mx-auto space-y-5">
+
+            <!-- 3-Step Terminal Quickstart Box -->
+            <div class="bg-card border border-borderSubtle rounded-xl p-5 shadow-xs">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h2 class="text-base font-semibold text-ink">3-Step Local Quickstart</h2>
+                        <p class="text-xs text-slateMuted mt-0.5">Run this exact MCP server locally using Python & the official FastMCP SDK.</p>
+                    </div>
+                    <span class="text-xs font-mono px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-auto">
+                        Python 3.10+ Required
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div class="p-3.5 rounded-lg bg-slate-900 text-slate-100 border border-slate-800">
+                        <div class="text-[11px] text-slate-400 font-medium mb-1.5">Step 1 — Install MCP SDK</div>
+                        <code class="font-mono text-xs text-emerald-400">pip install "mcp[cli]"</code>
+                    </div>
+                    <div class="p-3.5 rounded-lg bg-slate-900 text-slate-100 border border-slate-800">
+                        <div class="text-[11px] text-slate-400 font-medium mb-1.5">Step 2 — Launch Dev Inspector</div>
+                        <code class="font-mono text-xs text-blue-400">mcp dev server.py</code>
+                    </div>
+                    <div class="p-3.5 rounded-lg bg-slate-900 text-slate-100 border border-slate-800">
+                        <div class="text-[11px] text-slate-400 font-medium mb-1.5">Step 3 — Run Stdio Server</div>
+                        <code class="font-mono text-xs text-amber-300">python server.py</code>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Python Code Viewer Card -->
+            <div class="bg-card border border-borderSubtle rounded-xl shadow-xs overflow-hidden">
+                <div class="px-5 py-3.5 border-b border-borderSubtle bg-slate-50/70 flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-2.5 h-2.5 rounded-full bg-brandBlue"></span>
+                        <span class="font-mono text-xs sm:text-sm font-semibold text-ink">server.py</span>
+                        <span class="text-xs text-slateMuted hidden sm:inline">— Official FastMCP Implementation (4 Tools, 2 Resources)</span>
+                    </div>
+                    <button onclick="copyPythonCode()"
+                        class="px-3 py-1.5 rounded-lg bg-brandBlue hover:bg-blue-700 text-white text-xs font-medium shadow-xs transition-colors flex items-center gap-1.5">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                        </svg>
+                        Copy Python Code
+                    </button>
+                </div>
+                <pre id="python-code-block" class="p-5 bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed overflow-x-auto"></pre>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- ========================================================= -->
+    <!-- APPLICATION LOGIC & MCP PROTOCOL SIMULATION               -->
+    <!-- ========================================================= -->
+    <script>
+        // ---------------------------------------------------------
+        // 1. Server State & Definitions
+        // ---------------------------------------------------------
+        const SERVER_START_TIME = Date.now();
+        let rpcIdCounter = 1;
+        let rpcLogs = [];
+        let activeSelection = { type: 'tool', id: 'calculate_cgpa' };
+
+        const TOOLS = [
+            {
+                id: 'calculate_cgpa',
+                name: 'calculate_cgpa',
+                shortDesc: 'Compute CGPA & percentage (AKTU / CBSE)',
+                description: 'Calculates cumulative GPA (CGPA), equivalent percentage using either AKTU (CGPA × 10) or Standard / CBSE (CGPA × 9.5) formula, and academic standing.',
+                schema: {
+                    type: 'object',
+                    properties: {
+                        sgpas: {
+                            type: 'string',
+                            description: 'Comma-separated SGPA values (0–10 scale), e.g., "8.1, 7.97"'
+                        },
+                        formula: {
+                            type: 'string',
+                            enum: ['aktu', 'standard'],
+                            default: 'aktu',
+                            description: 'Percentage conversion formula: "aktu" (CGPA × 10) or "standard" (CGPA × 9.5)'
+                        }
+                    },
+                    required: ['sgpas']
+                },
+                inputs: [
+                    { name: 'sgpas', label: 'Semester SGPAs (comma-separated)', type: 'text', placeholder: 'e.g. 8.1, 7.97', defaultValue: '8.1, 7.97' },
+                    {
+                        name: 'formula',
+                        label: 'Conversion Formula',
+                        type: 'select',
+                        defaultValue: 'aktu',
+                        options: [
+                            { value: 'aktu', label: 'AKTU (CGPA × 10)' },
+                            { value: 'standard', label: 'Standard / CBSE (CGPA × 9.5)' }
+                        ]
+                    }
+                ]
+            },
+            {
+                id: 'get_weather',
+                name: 'get_weather',
+                shortDesc: 'Live weather for Indian & custom cities',
+                description: 'Fetch realistic current weather conditions (temperature, humidity, wind, AQI) for major Indian cities (Delhi, Noida, Mumbai, Bengaluru, Hyderabad, Pune) or any custom city.',
+                schema: {
+                    type: 'object',
+                    properties: {
+                        city: {
+                            type: 'string',
+                            description: 'City name (e.g., Delhi, Noida, Mumbai, Bengaluru, Hyderabad, Pune)'
+                        }
+                    },
+                    required: ['city']
+                },
+                inputs: [
+                    { name: 'city', label: 'City Name', type: 'text', placeholder: 'e.g. Noida, Delhi, Mumbai, Bengaluru', defaultValue: 'Noida' }
+                ]
+            },
+            {
+                id: 'analyze_text',
+                name: 'analyze_text',
+                shortDesc: 'Word count, reading time & top keywords',
+                description: 'Performs structured NLP-style text analysis returning word count, character count, sentence count, estimated reading time, and top frequent keywords.',
+                schema: {
+                    type: 'object',
+                    properties: {
+                        text: {
+                            type: 'string',
+                            description: 'Input text or paragraph to analyze'
+                        }
+                    },
+                    required: ['text']
+                },
+                inputs: [
+                    {
+                        name: 'text',
+                        label: 'Text to Analyze',
+                        type: 'textarea',
+                        placeholder: 'Paste a paragraph here...',
+                        defaultValue: 'Model Context Protocol (MCP) is an open standard that enables AI models to securely connect to external tools, databases, and APIs using structured JSON-RPC 2.0 messages.'
+                    }
+                ]
+            },
+            {
+                id: 'search_knowledge',
+                name: 'search_knowledge',
+                shortDesc: 'Search built-in tech docs (MCP, RAG, etc.)',
+                description: 'Searches the server\'s embedded developer knowledge base covering MCP, Python, RAG, FastAPI, and LangChain, returning ranked structured matches.',
+                schema: {
+                    type: 'object',
+                    properties: {
+                        query: {
+                            type: 'string',
+                            description: 'Search keyword or topic (e.g., MCP, RAG, FastAPI, Python, LangChain)'
+                        }
+                    },
+                    required: ['query']
+                },
+                inputs: [
+                    { name: 'query', label: 'Search Query', type: 'text', placeholder: 'e.g. MCP, RAG, FastAPI, Python, LangChain', defaultValue: 'MCP' }
+                ]
+            }
+        ];
+
+        const RESOURCES = [
+            {
+                id: 'resource://server/status',
+                uri: 'resource://server/status',
+                name: 'Server Status',
+                mimeType: 'application/json',
+                shortDesc: 'Uptime, protocol version & transport',
+                description: 'Exposes real-time operational metadata for dev-toolkit-mcp including uptime, MCP protocol version (2024-11-05), and active transport.'
+            },
+            {
+                id: 'resource://docs/mcp-guide',
+                uri: 'resource://docs/mcp-guide',
+                name: 'MCP Protocol Guide',
+                mimeType: 'text/markdown',
+                shortDesc: 'Concise MCP architecture overview',
+                description: 'Read-only documentation resource explaining MCP primitives: Tools (model-controlled), Resources (application-controlled), and Prompts (user-controlled).'
+            }
+        ];
+
+        // Embedded Knowledge Base for search_knowledge
+        const KNOWLEDGE_BASE = [
+            {
+                topic: 'MCP (Model Context Protocol)',
+                tags: ['mcp', 'protocol', 'json-rpc', 'tools', 'resources', 'fastmcp'],
+                summary: 'An open protocol standardizing how AI applications provide context and tools to LLMs over JSON-RPC 2.0 (stdio or SSE).',
+                keyPoints: ['Standardizes model-to-tool integration', 'Supports Tools, Resources, and Prompts', 'Official Python SDK provides FastMCP decorator API']
+            },
+            {
+                topic: 'Python',
+                tags: ['python', 'backend', 'ai', 'async', 'typing'],
+                summary: 'High-level programming language widely used for AI engineering, MCP servers, data pipelines, and backend APIs.',
+                keyPoints: ['Rich ecosystem: FastMCP, Pydantic, asyncio', 'Type hints automatically generate JSON schemas', 'Fast prototyping with clean readability']
+            },
+            {
+                topic: 'RAG (Retrieval-Augmented Generation)',
+                tags: ['rag', 'embeddings', 'vector', 'retrieval', 'llm'],
+                summary: 'Architecture that retrieves relevant external documents at query time and injects them into the LLM prompt to ground responses.',
+                keyPoints: ['Reduces hallucinations with grounded facts', 'Uses chunking, embeddings, and vector search', 'Pairs well with MCP search tools']
+            },
+            {
+                topic: 'FastAPI',
+                tags: ['fastapi', 'api', 'rest', 'python', 'uvicorn', 'pydantic'],
+                summary: 'Modern, high-performance Python web framework for building APIs with automatic OpenAPI docs and Pydantic validation.',
+                keyPoints: ['Native async/await support', 'Automatic request/response validation', 'Ideal for wrapping microservices or SSE endpoints']
+            },
+            {
+                topic: 'LangChain',
+                tags: ['langchain', 'agents', 'chains', 'llm', 'orchestration'],
+                summary: 'Framework for building LLM-powered applications, agents, and multi-step reasoning workflows with pluggable tools and memory.',
+                keyPoints: ['Supports tool calling and agent loops', 'Can consume external MCP servers via adapters', 'Includes LangGraph for stateful workflows']
+            }
+        ];
+
+        // ---------------------------------------------------------
+        // 2. Tool & Resource Execution Engines (Pure JS, No External APIs)
+        // ---------------------------------------------------------
+        function executeToolLogic(toolName, args) {
+            if (toolName === 'get_weather') {
+                const rawCity = (args.city || 'Delhi').trim();
+                const key = rawCity.toLowerCase();
+                const presets = {
+                    delhi: { temp_c: 21, condition: 'Hazy Sunshine', humidity: '54%', wind_kph: 11, aqi: 182, aqi_label: 'Moderate-Poor' },
+                    noida: { temp_c: 20, condition: 'Clear & Cool', humidity: '52%', wind_kph: 10, aqi: 175, aqi_label: 'Moderate-Poor' },
+                    mumbai: { temp_c: 29, condition: 'Humid & Partly Cloudy', humidity: '74%', wind_kph: 16, aqi: 92, aqi_label: 'Satisfactory' },
+                    bengaluru: { temp_c: 24, condition: 'Pleasant Breeze', humidity: '60%', wind_kph: 14, aqi: 64, aqi_label: 'Satisfactory' },
+                    bangalore: { temp_c: 24, condition: 'Pleasant Breeze', humidity: '60%', wind_kph: 14, aqi: 64, aqi_label: 'Satisfactory' },
+                    hyderabad: { temp_c: 27, condition: 'Mostly Sunny', humidity: '48%', wind_kph: 12, aqi: 78, aqi_label: 'Satisfactory' },
+                    pune: { temp_c: 25, condition: 'Clear Skies', humidity: '45%', wind_kph: 13, aqi: 72, aqi_label: 'Satisfactory' }
+                };
+
+                if (presets[key]) {
+                    return {
+                        city: rawCity.charAt(0).toUpperCase() + rawCity.slice(1),
+                        ...presets[key],
+                        observed_at: new Date().toLocaleTimeString()
+                    };
+                }
+
+                // Deterministic realistic fallback for any custom city
+                let hash = 0;
+                for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) % 1000;
+                const conditions = ['Partly Cloudy', 'Clear Skies', 'Light Breeze', 'Sunny', 'Mild & Overcast'];
+                return {
+                    city: rawCity || 'Unknown',
+                    temp_c: 16 + (hash % 18),
+                    condition: conditions[hash % conditions.length],
+                    humidity: `${40 + (hash % 40)}%`,
+                    wind_kph: 6 + (hash % 15),
+                    aqi: 45 + (hash % 90),
+                    aqi_label: 'Satisfactory',
+                    observed_at: new Date().toLocaleTimeString()
+                };
+            }
+
+            if (toolName === 'calculate_cgpa') {
+                const raw = (args.sgpas || '').trim();
+                const nums = raw.split(',').map(s => parseFloat(s.trim())).filter(n => !isNaN(n) && n >= 0 && n <= 10);
+                if (nums.length === 0) {
+                    return { error: 'Please provide valid comma-separated SGPA values between 0 and 10 (e.g., "8.1, 7.97").' };
+                }
+                const formulaKey = (args.formula || 'aktu').toLowerCase();
+                const isAktu = formulaKey === 'aktu';
+                const multiplier = isAktu ? 10 : 9.5;
+                const formulaLabel = isAktu ? 'CGPA × 10 (AKTU)' : 'CGPA × 9.5 (Standard)';
+
+                const sum = nums.reduce((a, b) => a + b, 0);
+                const cgpa = +(sum / nums.length).toFixed(3);
+                const percentage = +(cgpa * multiplier).toFixed(2);
+                let standing = 'First Class with Distinction';
+                if (cgpa < 6.0) standing = 'Second Class';
+                else if (cgpa < 7.5) standing = 'First Class';
+
+                return {
+                    semesters_counted: nums.length,
+                    sgpas: nums,
+                    cgpa,
+                    equivalent_percentage: `${percentage}%`,
+                    formula: formulaLabel,
+                    standing
+                };
+            }
+
+            if (toolName === 'analyze_text') {
+                const text = (args.text || '').trim();
+                if (!text) return { error: 'Please enter some text to analyze.' };
+
+                const words = text.match(/\b[a-zA-Z0-9'-]+\b/g) || [];
+                const sentences = text.split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
+                const readingTimeSec = Math.max(1, Math.ceil((words.length / 200) * 60));
+
+                const stopWords = new Set(['the', 'is', 'in', 'at', 'of', 'on', 'and', 'a', 'to', 'for', 'with', 'that', 'this', 'it', 'as', 'by', 'an', 'are', 'be', 'or', 'from']);
+                const freq = {};
+                words.forEach(w => {
+                    const lw = w.toLowerCase();
+                    if (lw.length > 2 && !stopWords.has(lw)) {
+                        freq[lw] = (freq[lw] || 0) + 1;
+                    }
+                });
+                const topKeywords = Object.entries(freq)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 5)
+                    .map(([word, count]) => ({ word, count }));
+
+                return {
+                    word_count: words.length,
+                    character_count: text.length,
+                    sentence_count: sentences.length,
+                    estimated_reading_time: readingTimeSec < 60 ? `${readingTimeSec} sec` : `${(readingTimeSec / 60).toFixed(1)} min`,
+                    top_keywords: topKeywords
+                };
+            }
+
+            if (toolName === 'search_knowledge') {
+                const q = (args.query || '').trim().toLowerCase();
+                if (!q) return { error: 'Please enter a search query.' };
+
+                const matches = KNOWLEDGE_BASE.filter(item =>
+                    item.topic.toLowerCase().includes(q) ||
+                    item.summary.toLowerCase().includes(q) ||
+                    item.tags.some(t => t.includes(q) || q.includes(t))
+                );
+
+                return {
+                    query: args.query,
+                    total_matches: matches.length,
+                    results: matches.length > 0 ? matches : [{
+                        topic: 'No exact match found',
+                        summary: 'Try searching for: MCP, Python, RAG, FastAPI, or LangChain.',
+                        keyPoints: []
+                    }]
+                };
+            }
+
+            return { error: `Unknown tool: ${toolName}` };
+        }
+
+        function readResourceLogic(uri) {
+            if (uri === 'resource://server/status') {
+                const uptimeSec = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
+                return {
+                    uri,
+                    mimeType: 'application/json',
+                    data: {
+                        server: 'dev-toolkit-mcp',
+                        version: '1.0.0',
+                        protocolVersion: '2024-11-05',
+                        transport: 'stdio / JSON-RPC 2.0 (Browser Simulation)',
+                        status: 'healthy',
+                        uptime_seconds: uptimeSec,
+                        capabilities: { tools: 4, resources: 2 }
+                    }
+                };
+            }
+            if (uri === 'resource://docs/mcp-guide') {
+                return {
+                    uri,
+                    mimeType: 'text/markdown',
+                    text: `# Model Context Protocol (MCP) Quick Guide\n\nMCP is an open standard built on JSON-RPC 2.0 that connects AI clients (like Claude Desktop, Cursor, or custom agents) to external tools and data.\n\n## Core Primitives\n1. **Tools** (\`tools/list\`, \`tools/call\`): Executable functions invoked by the AI model.\n2. **Resources** (\`resources/list\`, \`resources/read\`): Read-only structured data or docs exposed via URIs.\n3. **Handshake** (\`initialize\`): Negotiates protocol version (\`2024-11-05\`) and server capabilities.`
+                };
+            }
+            return { uri, error: 'Resource not found' };
+        }
+
+        // ---------------------------------------------------------
+        // 3. JSON-RPC 2.0 Inspector Logging & Syntax Highlighting
+        // ---------------------------------------------------------
+        function syntaxHighlightJSON(obj) {
+            const json = JSON.stringify(obj, null, 2)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+            return json.replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, match => {
+                let cls = 'json-number';
+                if (/^"/.test(match)) {
+                    cls = /:$/.test(match) ? 'json-key' : 'json-string';
+                } else if (/true|false/.test(match)) {
+                    cls = 'json-boolean';
+                } else if (/null/.test(match)) {
+                    cls = 'json-null';
+                }
+                return `<span class="${cls}">${match}</span>`;
+            });
+        }
+
+        function appendRpcLog(direction, methodLabel, payload, latencyMs = null) {
+            const timestamp = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const entry = { direction, methodLabel, payload, timestamp, latencyMs };
+            rpcLogs.push(entry);
+
+            const stream = document.getElementById('rpc-log-stream');
+            const isClient = direction === 'CLIENT -> SERVER';
+            const badgeClass = isClient
+                ? 'bg-blue-50 text-blue-700 border-blue-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+
+            const card = document.createElement('div');
+            card.className = 'bg-white border border-borderSubtle rounded-lg overflow-hidden shadow-2xs animate-log-entry';
+            card.innerHTML = `
+                <div class="px-3 py-2 bg-slate-50/80 border-b border-borderSubtle flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-2">
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold border ${badgeClass}">${direction}</span>
+                        <span class="font-mono text-[11px] font-semibold text-ink">${methodLabel}</span>
+                    </div>
+                    <div class="flex items-center gap-2 text-[10px] font-mono text-slateMuted">
+                        ${latencyMs !== null ? `<span class="text-emerald-700 font-medium">${latencyMs}ms</span>` : ''}
+                        <span>${timestamp}</span>
+                    </div>
+                </div>
+                <pre class="p-3 font-mono text-[11px] leading-relaxed overflow-x-auto text-ink">${syntaxHighlightJSON(payload)}</pre>
+            `;
+
+            stream.appendChild(card);
+            stream.scrollTop = stream.scrollHeight;
+            document.getElementById('log-count').textContent = rpcLogs.length;
+        }
+
+        function clearLogs() {
+            rpcLogs = [];
+            document.getElementById('rpc-log-stream').innerHTML = `
+                <div class="text-center py-10 text-xs text-slateMuted">
+                    No JSON-RPC messages yet. Click <strong>Initialize Handshake</strong> or execute a tool.
+                </div>
+            `;
+            document.getElementById('log-count').textContent = '0';
+            showToast('Protocol logs cleared');
+        }
+
+        function copyLastJson() {
+            if (rpcLogs.length === 0) {
+                showToast('No JSON-RPC messages to copy');
+                return;
+            }
+            const last = JSON.stringify(rpcLogs[rpcLogs.length - 1].payload, null, 2);
+            copyToClipboard(last, 'Copied last JSON-RPC payload');
+        }
+
+        // ---------------------------------------------------------
+        // 4. Handshake & Execution Handlers
+        // ---------------------------------------------------------
+        function runHandshake() {
+            const initId = rpcIdCounter++;
+            appendRpcLog('CLIENT -> SERVER', 'initialize', {
+                jsonrpc: '2.0',
+                id: initId,
+                method: 'initialize',
+                params: {
+                    protocolVersion: '2024-11-05',
+                    capabilities: { roots: { listChanged: true } },
+                    clientInfo: { name: 'mcp-live-inspector', version: '1.0.0' }
+                }
+            });
+
+            setTimeout(() => {
+                appendRpcLog('SERVER -> CLIENT', 'initialize (result)', {
+                    jsonrpc: '2.0',
+                    id: initId,
+                    result: {
+                        protocolVersion: '2024-11-05',
+                        capabilities: { tools: {}, resources: {} },
+                        serverInfo: { name: 'dev-toolkit-mcp', version: '1.0.0' }
+                    }
+                }, 8);
+
+                const listId = rpcIdCounter++;
+                appendRpcLog('CLIENT -> SERVER', 'tools/list', {
+                    jsonrpc: '2.0',
+                    id: listId,
+                    method: 'tools/list',
+                    params: {}
+                });
+
+                setTimeout(() => {
+                    appendRpcLog('SERVER -> CLIENT', 'tools/list (result)', {
+                        jsonrpc: '2.0',
+                        id: listId,
+                        result: {
+                            tools: TOOLS.map(t => ({
+                                name: t.name,
+                                description: t.shortDesc,
+                                inputSchema: t.schema
+                            }))
+                        }
+                    }, 6);
+                }, 120);
+            }, 140);
+        }
+
+        function handleExecute(event) {
+            event.preventDefault();
+            const start = performance.now();
+            const reqId = rpcIdCounter++;
+
+            if (activeSelection.type === 'tool') {
+                const tool = TOOLS.find(t => t.id === activeSelection.id);
+                const args = {};
+                tool.inputs.forEach(inp => {
+                    const el = document.getElementById(`input-${inp.name}`);
+                    args[inp.name] = el ? el.value : '';
+                });
+
+                appendRpcLog('CLIENT -> SERVER', 'tools/call', {
+                    jsonrpc: '2.0',
+                    id: reqId,
+                    method: 'tools/call',
+                    params: { name: tool.name, arguments: args }
+                });
+
+                const resultData = executeToolLogic(tool.name, args);
+                const latency = Math.max(4, Math.round(performance.now() - start + 8 + Math.random() * 14));
+
+                setTimeout(() => {
+                    appendRpcLog('SERVER -> CLIENT', 'tools/call (result)', {
+                        jsonrpc: '2.0',
+                        id: reqId,
+                        result: {
+                            content: [{ type: 'text', text: JSON.stringify(resultData) }],
+                            isError: Boolean(resultData.error)
+                        }
+                    }, latency);
+
+                    renderFormattedOutput(tool.name, resultData, latency);
+                }, 150);
+
+            } else {
+                const res = RESOURCES.find(r => r.id === activeSelection.id);
+                appendRpcLog('CLIENT -> SERVER', 'resources/read', {
+                    jsonrpc: '2.0',
+                    id: reqId,
+                    method: 'resources/read',
+                    params: { uri: res.uri }
+                });
+
+                const resData = readResourceLogic(res.uri);
+                const latency = Math.max(3, Math.round(performance.now() - start + 5 + Math.random() * 9));
+
+                setTimeout(() => {
+                    appendRpcLog('SERVER -> CLIENT', 'resources/read (result)', {
+                        jsonrpc: '2.0',
+                        id: reqId,
+                        result: {
+                            contents: [{
+                                uri: res.uri,
+                                mimeType: res.mimeType,
+                                text: resData.text || JSON.stringify(resData.data, null, 2)
+                            }]
+                        }
+                    }, latency);
+
+                    renderFormattedOutput(res.uri, resData, latency);
+                }, 130);
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 5. AI Client Simulator (Animated Autonomous Flow)
+        // ---------------------------------------------------------
+        function simulateAIClient(preset) {
+            const banner = document.getElementById('ai-flow-banner');
+            const stepsEl = document.getElementById('ai-flow-steps');
+            const finalEl = document.getElementById('ai-final-answer');
+
+            banner.classList.remove('hidden');
+            finalEl.classList.add('hidden');
+            stepsEl.innerHTML = '';
+
+            let config;
+            if (preset === 'weather') {
+                config = {
+                    type: 'tool',
+                    prompt: 'Check Noida Weather',
+                    toolId: 'get_weather',
+                    args: { city: 'Noida' },
+                    formatAnswer: (res) => `<strong>AI Assistant:</strong> Right now in <strong>${res.city}</strong>, it's <strong>${res.temp_c}°C</strong> (${res.condition}) with ${res.humidity} humidity, wind at ${res.wind_kph} km/h, and an AQI of ${res.aqi} (${res.aqi_label}).`
+                };
+            } else if (preset === 'cgpa') {
+                config = {
+                    type: 'tool',
+                    prompt: 'Calculate AKTU CGPA for 8.1, 7.97',
+                    toolId: 'calculate_cgpa',
+                    args: { sgpas: '8.1, 7.97', formula: 'aktu' },
+                    formatAnswer: (res) => `<strong>AI Assistant:</strong> Across ${res.semesters_counted} semesters, your CGPA is <strong>${res.cgpa}</strong> — equivalent to <strong>${res.equivalent_percentage}</strong> using <code>${res.formula}</code> (${res.standing}).`
+                };
+            } else if (preset === 'status') {
+                config = {
+                    type: 'resource',
+                    prompt: 'Read Server Status',
+                    resourceId: 'resource://server/status',
+                    formatAnswer: (res) => `<strong>AI Assistant:</strong> Server <strong>${res.data.server}</strong> (v${res.data.version}) is <strong>${res.data.status}</strong> on protocol <code>${res.data.protocolVersion}</code> with uptime ${res.data.uptime_seconds}s.`
+                };
+            } else {
+                config = {
+                    type: 'tool',
+                    prompt: 'Analyze Sample Text',
+                    toolId: 'analyze_text',
+                    args: { text: 'MCP servers expose structured tools and resources over JSON-RPC 2.0. Developers can connect Python FastMCP servers to AI clients for reliable tool execution.' },
+                    formatAnswer: (res) => `<strong>AI Assistant:</strong> The paragraph has <strong>${res.word_count} words</strong> across ${res.sentence_count} sentences (~${res.estimated_reading_time} read). Top keywords: ${res.top_keywords.map(k => `<code>${k.word}</code>`).join(', ')}.`
+                };
+            }
+
+            if (config.type === 'resource') {
+                selectCapability('resource', config.resourceId);
+            } else {
+                selectCapability('tool', config.toolId);
+                Object.entries(config.args).forEach(([k, v]) => {
+                    const el = document.getElementById(`input-${k}`);
+                    if (el) el.value = v;
+                });
+            }
+
+            const addStep = (text) => {
+                const div = document.createElement('div');
+                div.className = 'animate-log-entry';
+                div.innerHTML = text;
+                stepsEl.appendChild(div);
+            };
+
+            addStep(`1. User Prompt: <span class="text-ink">"${config.prompt}"</span>`);
+
+            setTimeout(() => {
+                if (config.type === 'resource') {
+                    addStep(`2. AI Client selected resource: <span class="text-emerald-700 font-semibold">${config.resourceId}</span>`);
+                } else {
+                    addStep(`2. AI Model selected tool: <span class="text-brandBlue font-semibold">${config.toolId}</span>`);
+                }
+            }, 280);
+
+            setTimeout(() => {
+                const reqId = rpcIdCounter++;
+                if (config.type === 'resource') {
+                    addStep(`3. Sending <span class="text-ink">resources/read</span> over JSON-RPC 2.0...`);
+                    appendRpcLog('CLIENT -> SERVER', 'resources/read', {
+                        jsonrpc: '2.0',
+                        id: reqId,
+                        method: 'resources/read',
+                        params: { uri: config.resourceId }
+                    });
+
+                    setTimeout(() => {
+                        const resData = readResourceLogic(config.resourceId);
+                        const latency = 7 + Math.floor(Math.random() * 8);
+                        appendRpcLog('SERVER -> CLIENT', 'resources/read (result)', {
+                            jsonrpc: '2.0',
+                            id: reqId,
+                            result: {
+                                contents: [{
+                                    uri: config.resourceId,
+                                    mimeType: resData.mimeType,
+                                    text: JSON.stringify(resData.data, null, 2)
+                                }]
+                            }
+                        }, latency);
+                        renderFormattedOutput(config.resourceId, resData, latency);
+                        addStep(`4. Received resource payload in <span class="text-emerald-700 font-semibold">${latency}ms</span>.`);
+                        finalEl.innerHTML = config.formatAnswer(resData);
+                        finalEl.classList.remove('hidden');
+                    }, 320);
+                } else {
+                    addStep(`3. Sending <span class="text-ink">tools/call</span> over JSON-RPC 2.0...`);
+                    appendRpcLog('CLIENT -> SERVER', 'tools/call', {
+                        jsonrpc: '2.0',
+                        id: reqId,
+                        method: 'tools/call',
+                        params: { name: config.toolId, arguments: config.args }
+                    });
+
+                    setTimeout(() => {
+                        const resultData = executeToolLogic(config.toolId, config.args);
+                        const latency = 11 + Math.floor(Math.random() * 10);
+
+                        appendRpcLog('SERVER -> CLIENT', 'tools/call (result)', {
+                            jsonrpc: '2.0',
+                            id: reqId,
+                            result: {
+                                content: [{ type: 'text', text: JSON.stringify(resultData) }],
+                                isError: false
+                            }
+                        }, latency);
+
+                        renderFormattedOutput(config.toolId, resultData, latency);
+                        addStep(`4. Received structured response in <span class="text-emerald-700 font-semibold">${latency}ms</span>.`);
+
+                        finalEl.innerHTML = config.formatAnswer(resultData);
+                        finalEl.classList.remove('hidden');
+                    }, 320);
+                }
+            }, 620);
+        }
+
+        // ---------------------------------------------------------
+        // 6. UI Rendering Helpers
+        // ---------------------------------------------------------
+        function renderSidebar() {
+            const toolsContainer = document.getElementById('tools-list');
+            toolsContainer.innerHTML = TOOLS.map(t => {
+                const active = activeSelection.type === 'tool' && activeSelection.id === t.id;
+                return `
+                    <button onclick="selectCapability('tool', '${t.id}')"
+                        class="w-full text-left p-3 rounded-lg border transition-all ${active ? 'bg-blue-50/70 border-brandBlue ring-1 ring-blue-200' : 'bg-white border-borderSubtle hover:border-slate-300 hover:bg-slate-50/70'}">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono text-xs font-semibold ${active ? 'text-brandBlue' : 'text-ink'}">${t.name}</span>
+                            <span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-brandBlue' : 'bg-slate-300'}"></span>
+                        </div>
+                        <p class="text-[11px] text-slateMuted mt-1 leading-snug">${t.shortDesc}</p>
+                    </button>
+                `;
+            }).join('');
+
+            const resContainer = document.getElementById('resources-list');
+            resContainer.innerHTML = RESOURCES.map(r => {
+                const active = activeSelection.type === 'resource' && activeSelection.id === r.id;
+                return `
+                    <button onclick="selectCapability('resource', '${r.id}')"
+                        class="w-full text-left p-3 rounded-lg border transition-all ${active ? 'bg-emerald-50/60 border-brandGreen ring-1 ring-emerald-200' : 'bg-white border-borderSubtle hover:border-slate-300 hover:bg-slate-50/70'}">
+                        <div class="font-mono text-[11px] font-semibold truncate ${active ? 'text-emerald-700' : 'text-ink'}">${r.uri}</div>
+                        <p class="text-[11px] text-slateMuted mt-1 leading-snug">${r.shortDesc}</p>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function selectCapability(type, id) {
+            activeSelection = { type, id };
+            renderSidebar();
+
+            const badge = document.getElementById('active-type-badge');
+            const title = document.getElementById('active-title');
+            const desc = document.getElementById('active-description');
+            const schemaContainer = document.getElementById('schema-container');
+            const schemaPreview = document.getElementById('schema-preview');
+            const inputsContainer = document.getElementById('dynamic-inputs');
+            const btnText = document.getElementById('execute-btn-text');
+
+            if (type === 'tool') {
+                const tool = TOOLS.find(t => t.id === id);
+                badge.textContent = 'TOOL';
+                badge.className = 'px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-blue-100 text-blue-700';
+                title.textContent = tool.name;
+                desc.textContent = tool.description;
+                schemaContainer.classList.remove('hidden');
+                schemaPreview.textContent = JSON.stringify(tool.schema, null, 2);
+                btnText.textContent = 'Execute tools/call';
+
+                inputsContainer.innerHTML = tool.inputs.map(inp => `
+                    <div>
+                        <label for="input-${inp.name}" class="block text-xs font-medium text-ink mb-1.5">
+                            ${inp.label} <span class="font-mono text-[11px] text-slateMuted">(${inp.name})</span>
+                        </label>
+                        ${inp.type === 'textarea'
+                            ? `<textarea id="input-${inp.name}" rows="3" placeholder="${inp.placeholder}" class="w-full px-3 py-2 rounded-lg border border-borderSubtle bg-white text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-brandBlue transition-all">${inp.defaultValue}</textarea>`
+                            : inp.type === 'select'
+                                ? `<select id="input-${inp.name}" class="w-full px-3 py-2 rounded-lg border border-borderSubtle bg-white text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-brandBlue transition-all">
+                                    ${inp.options.map(opt => `<option value="${opt.value}" ${opt.value === inp.defaultValue ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                                   </select>`
+                                : `<input id="input-${inp.name}" type="text" value="${inp.defaultValue}" placeholder="${inp.placeholder}" class="w-full px-3 py-2 rounded-lg border border-borderSubtle bg-white text-sm text-ink focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-brandBlue transition-all" />`
+                        }
+                    </div>
+                `).join('');
+            } else {
+                const res = RESOURCES.find(r => r.id === id);
+                badge.textContent = 'RESOURCE';
+                badge.className = 'px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-emerald-100 text-emerald-700';
+                title.textContent = res.uri;
+                desc.textContent = res.description;
+                schemaContainer.classList.add('hidden');
+                btnText.textContent = 'Read Resource';
+
+                inputsContainer.innerHTML = `
+                    <div class="p-3 rounded-lg bg-slate-50 border border-borderSubtle text-xs text-slateMuted flex items-center justify-between">
+                        <span>Target URI: <strong class="font-mono text-ink">${res.uri}</strong></span>
+                        <span class="font-mono text-[11px] px-2 py-0.5 bg-white border border-borderSubtle rounded">${res.mimeType}</span>
+                    </div>
+                `;
+            }
+        }
+
+        function renderFormattedOutput(sourceName, data, latencyMs) {
+            const section = document.getElementById('output-section');
+            const content = document.getElementById('output-content');
+            const latencyEl = document.getElementById('output-latency');
+
+            section.classList.remove('hidden');
+            latencyEl.textContent = `${latencyMs} ms`;
+
+            if (data.error) {
+                content.innerHTML = `<div class="text-xs text-red-600 font-medium">${data.error}</div>`;
+                return;
+            }
+
+            if (sourceName === 'resource://docs/mcp-guide') {
+                content.innerHTML = `<pre class="whitespace-pre-wrap font-sans text-xs text-ink leading-relaxed">${data.text}</pre>`;
+                return;
+            }
+
+            const payload = data.data || data;
+            content.innerHTML = `<pre class="font-mono text-xs leading-relaxed overflow-x-auto">${syntaxHighlightJSON(payload)}</pre>`;
+        }
+
+        function toggleSchema() {
+            const pre = document.getElementById('schema-preview');
+            const chevron = document.getElementById('schema-chevron');
+            pre.classList.toggle('hidden');
+            chevron.classList.toggle('rotate-90');
+        }
+
+        function switchTab(tab) {
+            const inspView = document.getElementById('view-inspector');
+            const pyView = document.getElementById('view-python');
+            const inspBtn = document.getElementById('tab-inspector');
+            const pyBtn = document.getElementById('tab-python');
+
+            if (tab === 'inspector') {
+                inspView.classList.remove('hidden');
+                pyView.classList.add('hidden');
+                inspBtn.className = 'flex-1 sm:flex-none px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-all bg-white text-ink shadow-sm';
+                pyBtn.className = 'flex-1 sm:flex-none px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-all text-slateMuted hover:text-ink';
+            } else {
+                inspView.classList.add('hidden');
+                pyView.classList.remove('hidden');
+                pyBtn.className = 'flex-1 sm:flex-none px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-all bg-white text-ink shadow-sm';
+                inspBtn.className = 'flex-1 sm:flex-none px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-all text-slateMuted hover:text-ink';
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 7. Python Code (server.py) Content & Clipboard Utilities
+        // ---------------------------------------------------------
+        const PYTHON_SERVER_CODE = `"""
+dev-toolkit-mcp (v1.0.0)
+A clean Model Context Protocol (MCP) Server built with the official FastMCP SDK.
+
+Quickstart:
+  1. pip install "mcp[cli]"
+  2. mcp dev server.py     # Opens the official MCP Inspector UI
+  3. python server.py      # Runs over stdio for Claude Desktop / Cursor
+"""
+
+from collections import Counter
+from datetime import datetime
+import re
+import time
+from mcp.server.fastmcp import FastMCP
+
+# Initialize the MCP Server
+mcp = FastMCP("dev-toolkit-mcp")
+START_TIME = time.time()
+
+# ---------------------------------------------------------
+# TOOLS (Model-Controlled Functions)
+# ---------------------------------------------------------
+
+@mcp.tool()
+def calculate_cgpa(sgpas: list[float], formula: str = "aktu") -> dict:
+    """Calculate CGPA and equivalent percentage using AKTU (x10) or Standard/CBSE (x9.5) formula."""
+    if not sgpas or any(v < 0 or v > 10 for v in sgpas):
+        return {"error": "Provide valid SGPA values between 0 and 10."}
+
+    is_aktu = formula.strip().lower() == "aktu"
+    multiplier = 10.0 if is_aktu else 9.5
+    formula_label = "CGPA × 10 (AKTU)" if is_aktu else "CGPA × 9.5 (Standard)"
+
+    cgpa = round(sum(sgpas) / len(sgpas), 3)
+    percentage = round(cgpa * multiplier, 2)
+    standing = "First Class with Distinction" if cgpa >= 7.5 else ("First Class" if cgpa >= 6.0 else "Second Class")
+    return {
+        "semesters_counted": len(sgpas),
+        "sgpas": sgpas,
+        "cgpa": cgpa,
+        "equivalent_percentage": f"{percentage}%",
+        "formula": formula_label,
+        "standing": standing,
+    }
+
+
+@mcp.tool()
+def analyze_text(text: str) -> dict:
+    """Analyze text for word count, character count, sentences, reading time, and top keywords."""
+    words = re.findall(r"\\b[a-zA-Z0-9'-]+\\b", text)
+    sentences = [s.strip() for s in re.split(r"[.!?]+", text) if s.strip()]
+    stop_words = {"the", "is", "in", "at", "of", "on", "and", "a", "to", "for", "with", "that", "this", "it"}
+    filtered = [w.lower() for w in words if len(w) > 2 and w.lower() not in stop_words]
+    top_keywords = [{"word": w, "count": c} for w, c in Counter(filtered).most_common(5)]
+
+    return {
+        "word_count": len(words),
+        "character_count": len(text),
+        "sentence_count": len(sentences),
+        "estimated_reading_time": f"{max(1, round((len(words) / 200) * 60))} sec",
+        "top_keywords": top_keywords,
+    }
+
+
+@mcp.tool()
+def search_knowledge(query: str) -> dict:
+    """Search embedded developer docs covering MCP, Python, RAG, FastAPI, and LangChain."""
+    docs = [
+        {"topic": "MCP", "summary": "Open JSON-RPC 2.0 protocol connecting AI clients to structured tools & resources."},
+        {"topic": "Python", "summary": "Primary language for AI engineering, FastMCP servers, and async backends."},
+        {"topic": "RAG", "summary": "Retrieval-Augmented Generation grounds LLM answers with external vector search."},
+        {"topic": "FastAPI", "summary": "High-performance async Python web framework with Pydantic validation."},
+        {"topic": "LangChain", "summary": "Orchestration framework for LLM agents, tool calling, and workflows."},
+    ]
+    q = query.strip().lower()
+    matches = [d for d in docs if q in d["topic"].lower() or q in d["summary"].lower()]
+    return {"query": query, "total_matches": len(matches), "results": matches}
+
+
+# ---------------------------------------------------------
+# RESOURCES (Read-Only Application Context)
+# ---------------------------------------------------------
+
+@mcp.resource("resource://server/status")
+def server_status() -> dict:
+    """Expose server health, uptime, and MCP protocol version."""
+    return {
+        "server": "dev-toolkit-mcp",
+        "version": "1.0.0",
+        "protocolVersion": "2024-11-05",
+        "transport": "stdio",
+        "uptime_seconds": int(time.time() - START_TIME),
+    }
+
+
+@mcp.resource("resource://docs/mcp-guide")
+def mcp_guide() -> str:
+    """Return a concise overview of the Model Context Protocol."""
+    return (
+        "# Model Context Protocol (MCP) Quick Guide\\n\\n"
+        "- **Tools**: Model-controlled executable functions (tools/call).\\n"
+        "- **Resources**: Read-only URI-addressed context (resources/read).\\n"
+        "- **Protocol**: Standardized JSON-RPC 2.0 handshake (2024-11-05)."
+    )
+
+
+if __name__ == "__main__":
+    mcp.run()
+`;
+
+        function copyToClipboard(text, message) {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast(message);
+            } catch (err) {
+                showToast('Unable to copy to clipboard');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        function copyPythonCode() {
+            copyToClipboard(PYTHON_SERVER_CODE, 'Copied server.py to clipboard');
+        }
+
+        function showToast(msg) {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = 'px-3.5 py-2 rounded-lg bg-ink text-white text-xs font-medium shadow-lg animate-log-entry';
+            toast.textContent = msg;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.2s ease';
+                setTimeout(() => toast.remove(), 220);
+            }, 2200);
+        }
+
+        // ---------------------------------------------------------
+        // 8. Initialize App on Window Load
+        // ---------------------------------------------------------
+        window.onload = function () {
+            document.getElementById('python-code-block').textContent = PYTHON_SERVER_CODE;
+            selectCapability('tool', 'calculate_cgpa');
+            // Automatically fire initial MCP handshake so Live Inspector feels alive immediately
+            runHandshake();
+        };
+    </script>
+</body>
+</html>
