@@ -1,30 +1,10 @@
-name: Publish MCP Container Package
+FROM python:3.11-slim
 
-on:
-  push:
-    branches: [ "main" ]
+WORKDIR /app
 
-permissions:
-  contents: read
-  packages: write
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-jobs:
-  build-and-push:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+COPY server.py .
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ghcr.io/idealhacker-byte/mcp-server-python:latest
+CMD ["python", "server.py"]
