@@ -49,7 +49,10 @@ A Python-based **Model Context Protocol (MCP)** server built using `FastMCP` tha
    ```bash
    python server.py
    ```
-docker pull ghcr.io/idealhacker-byte/mcp-server-python:latest
+5. **Or pull the prebuilt Docker image (GHCR):**
+   ```bash
+   docker pull ghcr.io/idealhacker-byte/mcp-server-python:latest
+   ```
 ## Connecting to Claude Desktop / Cursor
 
 Add the following configuration to your MCP client settings (`claude_desktop_config.json` or Cursor MCP config):
