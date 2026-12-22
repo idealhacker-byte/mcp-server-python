@@ -66,5 +66,3 @@ Add the following configuration to your MCP client settings (`claude_desktop_con
     }
   }
 }
-```
-Live Deploy : https://govind-mcp-server.vercel.app/loyment 
